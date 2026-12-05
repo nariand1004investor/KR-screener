@@ -1,8 +1,8 @@
-"""Collect 2-3 sentence Korean company overviews for KR-screener stocks.
+"""Collect full Korean company overviews for KR-screener stocks.
 
-Reads tickers from ``public/data/kr_screener.json``, fetches concise Korean
+Reads tickers from ``public/data/kr_screener.json``, fetches Korean
 company overviews from Daum Finance (primary JSON API) with Naver WiseReport
-(HTML fallback), sanitizes and caps descriptions at ~260 chars (2-3 sentences),
+(HTML fallback), cleans HTML/whitespace without truncating sentences,
 and writes compact ``public/data/kr_company_descriptions.json``.
 """
 
@@ -50,8 +50,6 @@ BASE_HEADERS = {
 
 REQUEST_TIMEOUT_SECONDS = 12
 RETRY_DELAYS_SECONDS = (0.8, 2.0, 4.0)
-MAX_DESCRIPTION_CHARS = 260
-MAX_SENTENCES = 3
 MIN_DESCRIPTION_CHARS = 10
 
 _thread_local = threading.local()
@@ -70,13 +68,8 @@ def _get_thread_session() -> requests.Session:
     return session
 
 
-def clean_overview_text(
-    raw_text: str | None,
-    *,
-    max_chars: int = MAX_DESCRIPTION_CHARS,
-    max_sentences: int = MAX_SENTENCES,
-) -> str | None:
-    """Strip HTML/excess whitespace and trim cleanly to 2-3 Korean sentences."""
+def clean_overview_text(raw_text: str | None) -> str | None:
+    """Strip HTML tags and normalize whitespace while preserving the full overview text."""
     if not raw_text:
         return None
 
@@ -87,30 +80,7 @@ def clean_overview_text(
 
     if len(text) < MIN_DESCRIPTION_CHARS:
         return None
-
-    # Split cleanly at sentence boundaries and retain up to 3 sentences within max_chars.
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
-    if not sentences:
-        return None
-
-    selected: list[str] = []
-    for sent in sentences[:max_sentences]:
-        candidate = " ".join([*selected, sent]).strip()
-        if len(candidate) <= max_chars:
-            selected.append(sent)
-        elif not selected:
-            # First sentence alone exceeds max_chars: trim cleanly at word boundary.
-            clipped = sent[: max_chars - 1].rsplit(" ", 1)[0].strip()
-            if len(clipped) < MIN_DESCRIPTION_CHARS:
-                clipped = sent[: max_chars - 1].strip()
-            return f"{clipped}…"
-        else:
-            break
-
-    result = " ".join(selected).strip()
-    if len(result) < MIN_DESCRIPTION_CHARS:
-        return None
-    return result
+    return text
 
 
 def _request_with_retry(

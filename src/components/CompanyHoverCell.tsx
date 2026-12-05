@@ -64,13 +64,14 @@ export default function CompanyHoverCell({
       <HoverCard.Portal>
         <HoverCard.Content
           side="right"
-          align="start"
+          align="center"
+          sticky="always"
           sideOffset={12}
           collisionPadding={16}
           avoidCollisions={true}
-          className="hover-card-content z-50 w-[388px] rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_12px_36px_rgba(15,23,42,0.16)] focus:outline-none"
+          className="hover-card-content z-50 flex h-auto max-h-[calc(100vh-32px)] w-[428px] max-w-[calc(100vw-32px)] flex-col rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_12px_36px_rgba(15,23,42,0.16)] focus:outline-none"
         >
-          <div className="flex items-start justify-between gap-2.5">
+          <div className="flex shrink-0 items-start justify-between gap-2.5">
             <h3 className="text-[14px] font-bold leading-snug text-slate-900 break-words">
               {displayCompany}
             </h3>
@@ -80,7 +81,7 @@ export default function CompanyHoverCell({
           </div>
 
           {metaBadges.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2 flex shrink-0 flex-wrap gap-1.5">
               {metaBadges.map((label, idx) => (
                 <span
                   key={`${idx}-${label}`}
@@ -95,13 +96,13 @@ export default function CompanyHoverCell({
           {trimmedDescription && (
             <p
               data-testid="company-hover-description"
-              className="mt-2.5 line-clamp-5 text-[12.5px] leading-relaxed text-slate-600 break-keep"
+              className="mt-2.5 min-h-0 overflow-y-auto text-[12.5px] leading-relaxed text-slate-600 break-keep"
             >
               {trimmedDescription}
             </p>
           )}
 
-          <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-slate-100 bg-slate-50/90 p-2.5 text-xs">
+          <div className="mt-3 grid shrink-0 grid-cols-2 gap-2 rounded-lg border border-slate-100 bg-slate-50/90 p-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">PBR</span>
               <span className="font-semibold text-slate-800 tabular-nums">
@@ -131,19 +132,22 @@ export default function CompanyHoverCell({
             </div>
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
+          <div
+            data-testid="company-hover-footer"
+            className="mt-2.5 flex shrink-0 items-center justify-between gap-2 text-[11px] leading-normal text-slate-400"
+          >
             <span>
               {stock.latestYear
                 ? `최근 사업보고서: ${stock.latestYear}년`
                 : "재무 데이터 없음"}
             </span>
             {stock.isBalanced === true && (
-              <span className="text-emerald-600 font-medium">
+              <span className="font-medium text-emerald-600">
                 대차평균 검증 일치
               </span>
             )}
             {stock.isBalanced === false && (
-              <span className="text-amber-600 font-medium">
+              <span className="font-medium text-amber-600">
                 대차평균 확인 필요
               </span>
             )}

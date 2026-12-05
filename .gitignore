@@ -1,0 +1,35 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Reference docs copied from local projects
+docs/ref/
+
+# Local pipeline data & SQLite databases (keep public/data/kr_screener.json tracked)
+/data/
+.cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+.pytest_cache/
+
+# Node / Next.js / Vercel
+/node_modules
+/.next/
+/out/
+/build
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# Misc / exports
+.DS_Store
+*.pem
+*.xlsx
+*.tmp
+*.log

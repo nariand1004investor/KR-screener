@@ -1,0 +1,56 @@
+export interface MetricPoint {
+  year: string;
+  value: number;
+}
+
+export type RevenuePoint = MetricPoint;
+
+export type FsType = "CFS" | "OFS";
+
+export interface StockItem {
+  rank: number;
+  ticker: string;
+  corpCode: string;
+  company: string;
+  market: "KOSPI" | "KOSDAQ" | string;
+  fsType: FsType | null;
+  isFinancial: boolean;
+  financialCategory?: string | null;
+  marketCap: number;
+  price: number | null;
+  per?: number | null;
+  pbr?: number | null;
+  roe?: number | null;
+  dividendYield?: number | null;
+  operatingMargin?: number | null;
+  netMargin?: number | null;
+  revenueGrowthYoY?: number | null;
+  sector: string;
+  industry: string;
+  latestYear?: number | null;
+  latestRevenue: number | null;
+  revenueHistory: MetricPoint[];
+  latestNetIncome: number | null;
+  netIncomeHistory: MetricPoint[];
+  latestNetIncomeControlling?: number | null;
+  latestTotalAssets: number | null;
+  assetsHistory: MetricPoint[];
+  latestTotalLiabilities: number | null;
+  liabilitiesHistory: MetricPoint[];
+  latestTotalEquity?: number | null;
+  latestControllingEquity?: number | null;
+  latestDividendsPaid?: number | null;
+  dividendsHistory?: MetricPoint[];
+  isBalanced?: boolean | null;
+}
+
+export interface ScreenerData {
+  updatedAt: string;
+  tradeDate?: string | null;
+  currency?: string;
+  amountUnit?: string;
+  fxUpdatedAt?: string | null;
+  fxRates?: Record<string, number>;
+  totalCount: number;
+  stocks: StockItem[];
+}

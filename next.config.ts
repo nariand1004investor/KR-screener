@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/data/kr_screener.json",
+        source: "/data/:path*",
         headers: [
           {
             key: "Cache-Control",

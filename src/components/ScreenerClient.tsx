@@ -57,7 +57,11 @@ import {
   type NotesMap,
   type NoteStatus,
 } from "@/lib/notes";
-import type { ScreenerData, StockItem } from "@/types/screener";
+import type {
+  CompanyDescriptionsData,
+  ScreenerData,
+  StockItem,
+} from "@/types/screener";
 
 type SortKey =
   | "marketCap"
@@ -353,6 +357,9 @@ export default function ScreenerClient({
   initialData = null,
 }: ScreenerClientProps = {}) {
   const [data, setData] = useState<ScreenerData | null>(initialData);
+  const [descriptions, setDescriptions] = useState<Record<string, string>>(
+    {}
+  );
   const [isLoadingData, setIsLoadingData] = useState<boolean>(
     initialData === null
   );
@@ -535,6 +542,26 @@ export default function ScreenerClient({
 
   const allStocks = useMemo(() => data?.stocks ?? [], [data]);
   const totalCount = data?.totalCount ?? allStocks.length;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/data/kr_company_descriptions.json", {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: Partial<CompanyDescriptionsData> | null) => {
+        if (payload?.descriptions && typeof payload.descriptions === "object") {
+          setDescriptions(payload.descriptions);
+        }
+      })
+      .catch(() => {
+        // Silently ignore overview fetch failures; hover cards keep core metrics.
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   const showToast = (type: "error" | "success", message: string) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -2238,6 +2265,7 @@ export default function ScreenerClient({
                           <div className="min-w-0 flex-1">
                             <CompanyHoverCell
                               stock={stock}
+                              description={descriptions[stock.ticker]}
                               isOpen={activeHoverKey === `${stock.ticker}:company`}
                               onOpenChange={(open) =>
                                 handleHoverOpenChange(

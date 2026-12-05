@@ -54,3 +54,9 @@ export interface ScreenerData {
   totalCount: number;
   stocks: StockItem[];
 }
+
+export interface CompanyDescriptionsData {
+  updatedAt: string;
+  totalCount: number;
+  descriptions: Record<string, string>;
+}

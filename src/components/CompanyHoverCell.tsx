@@ -5,6 +5,7 @@ import type { StockItem } from "@/types/screener";
 
 interface CompanyHoverCellProps {
   stock: StockItem;
+  description?: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -16,10 +17,12 @@ function formatRatio(val: number | null | undefined, suffix: string): string {
 
 export default function CompanyHoverCell({
   stock,
+  description,
   isOpen,
   onOpenChange,
 }: CompanyHoverCellProps) {
   const displayCompany = stock.company || "-";
+  const trimmedDescription = description?.trim() || "";
   const fsLabel =
     stock.fsType === "CFS"
       ? "연결(CFS)"
@@ -65,7 +68,7 @@ export default function CompanyHoverCell({
           sideOffset={12}
           collisionPadding={16}
           avoidCollisions={true}
-          className="hover-card-content z-50 w-[372px] rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_12px_36px_rgba(15,23,42,0.16)] focus:outline-none"
+          className="hover-card-content z-50 w-[388px] rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_12px_36px_rgba(15,23,42,0.16)] focus:outline-none"
         >
           <div className="flex items-start justify-between gap-2.5">
             <h3 className="text-[14px] font-bold leading-snug text-slate-900 break-words">
@@ -87,6 +90,15 @@ export default function CompanyHoverCell({
                 </span>
               ))}
             </div>
+          )}
+
+          {trimmedDescription && (
+            <p
+              data-testid="company-hover-description"
+              className="mt-2.5 line-clamp-5 text-[12.5px] leading-relaxed text-slate-600 break-keep"
+            >
+              {trimmedDescription}
+            </p>
           )}
 
           <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-slate-100 bg-slate-50/90 p-2.5 text-xs">

@@ -2,6 +2,8 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export const DAILY_DOWNLOAD_LIMIT = 30;
 export const QUOTA_COOKIE_NAME = "dart_dl_quota";
+export const NO_STORE_CACHE_CONTROL =
+  "no-store, no-cache, must-revalidate, proxy-revalidate";
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const UPSTASH_TIMEOUT_MS = 5000;
@@ -94,30 +96,34 @@ export function verifyQuotaCookieValue(
     return 0;
   }
 
-  const parts = rawValue.split(".");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+  try {
+    const parts = rawValue.split(".");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      return 0;
+    }
+
+    const [payload, providedSig] = parts;
+    const expectedSig = computeHmacSignature(payload);
+
+    const providedBuf = Buffer.from(providedSig, "utf8");
+    const expectedBuf = Buffer.from(expectedSig, "utf8");
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return 0;
+    }
+
+    const match = payload.match(/^(\d{4}-\d{2}-\d{2}):(\d+)$/);
+    if (!match || match[1] !== expectedDateKey) {
+      return 0;
+    }
+
+    const parsed = Number(match[2]);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
     return 0;
   }
-
-  const [payload, providedSig] = parts;
-  const expectedSig = computeHmacSignature(payload);
-
-  const providedBuf = Buffer.from(providedSig, "utf8");
-  const expectedBuf = Buffer.from(expectedSig, "utf8");
-  if (
-    providedBuf.length !== expectedBuf.length ||
-    !timingSafeEqual(providedBuf, expectedBuf)
-  ) {
-    return 0;
-  }
-
-  const match = payload.match(/^(\d{4}-\d{2}-\d{2}):(\d+)$/);
-  if (!match || match[1] !== expectedDateKey) {
-    return 0;
-  }
-
-  const parsed = Number(match[2]);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 function readCookieFromRequest(request: Request, name: string): string | null {
@@ -264,13 +270,26 @@ function readCookieQuota(
   request: Request,
   window: DownloadQuotaWindow
 ): DownloadQuotaResult {
+  const hasCookieSegment = Boolean(
+    request.headers
+      .get("cookie")
+      ?.split(";")
+      .some((segment) => segment.trim().startsWith(`${QUOTA_COOKIE_NAME}=`))
+  );
   const rawCookie = readCookieFromRequest(request, QUOTA_COOKIE_NAME);
   const used = verifyQuotaCookieValue(rawCookie, window.dateKey);
   const remaining = Math.max(0, DAILY_DOWNLOAD_LIMIT - used);
   const allowed = remaining > 0;
 
   let setCookieHeader: string | undefined;
-  if (!allowed) {
+  const isCorruptedOrStaleCookie =
+    hasCookieSegment &&
+    (!rawCookie || rawCookie !== signQuotaCookieValue(window.dateKey, used));
+
+  if (isCorruptedOrStaleCookie) {
+    const signed = signQuotaCookieValue(window.dateKey, 0);
+    setCookieHeader = buildQuotaSetCookieHeader(signed, window.ttlSeconds);
+  } else if (!allowed) {
     const signed = signQuotaCookieValue(
       window.dateKey,
       Math.min(used, DAILY_DOWNLOAD_LIMIT)
@@ -388,7 +407,9 @@ export function buildQuotaHeaders(
     "X-RateLimit-Limit": String(quota.limit),
     "X-RateLimit-Remaining": String(quota.remaining),
     "X-RateLimit-Reset": String(quota.resetEpochSeconds),
-    "Cache-Control": "no-store",
+    "Cache-Control": NO_STORE_CACHE_CONTROL,
+    Pragma: "no-cache",
+    Expires: "0",
   };
 
   if (quota.setCookieHeader) {

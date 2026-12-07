@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -345,12 +345,24 @@ function getPageNumbers(current: number, total: number): (number | "ellipsis")[]
 }
 
 type NoteFilterMode = "all" | "watch" | "hold" | "hasMemo";
+type QuotaStatus = "loading" | "ready" | "error";
 
 interface DownloadQuotaState {
   limit: number;
   used: number;
   remaining: number;
   resetAt: string;
+}
+
+function detectMobileDownloadEnv(): { isMobile: boolean; isInApp: boolean } {
+  if (typeof navigator === "undefined") {
+    return { isMobile: false, isInApp: false };
+  }
+  const ua = navigator.userAgent || "";
+  const isInApp = /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line/i.test(ua);
+  const isMobile =
+    isInApp || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  return { isMobile, isInApp };
 }
 
 export default function ScreenerClient({
@@ -379,6 +391,7 @@ export default function ScreenerClient({
   } | null>(null);
   const [downloadQuota, setDownloadQuota] =
     useState<DownloadQuotaState | null>(null);
+  const [quotaStatus, setQuotaStatus] = useState<QuotaStatus>("loading");
   const [downloadingTickers, setDownloadingTickers] = useState<Set<string>>(
     () => new Set()
   );
@@ -421,6 +434,8 @@ export default function ScreenerClient({
   const backupMenuRef = useRef<HTMLDivElement>(null);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quotaRefreshTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const pendingMobileSyncRef = useRef<boolean>(false);
   const colWidthsRef = useRef<Record<ColumnKey, number>>(colWidths);
   const suppressSortUntilRef = useRef<number>(0);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -459,41 +474,82 @@ export default function ScreenerClient({
     };
     window.addEventListener("storage", handleStorageSync);
 
-    const controller = new AbortController();
-    fetch("/api/financials/quota", {
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload: Partial<DownloadQuotaState> | null) => {
-        if (
-          payload &&
-          typeof payload.limit === "number" &&
-          typeof payload.remaining === "number"
-        ) {
-          setDownloadQuota({
-            limit: payload.limit,
-            used:
-              typeof payload.used === "number"
-                ? payload.used
-                : Math.max(0, payload.limit - payload.remaining),
-            remaining: payload.remaining,
-            resetAt: typeof payload.resetAt === "string" ? payload.resetAt : "",
-          });
-        }
-      })
-      .catch(() => {
-        // Ignore initial quota fetch errors.
-      });
-
     return () => {
-      controller.abort();
       window.removeEventListener("storage", handleStorageSync);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      for (const timerId of quotaRefreshTimersRef.current) {
+        clearTimeout(timerId);
+      }
+      quotaRefreshTimersRef.current = [];
       dragCleanupRef.current?.();
     };
   }, []);
+
+  const refreshQuota = useCallback(async (signal?: AbortSignal) => {
+    setQuotaStatus((prev) => (prev === "ready" ? "ready" : "loading"));
+    try {
+      const res = await fetch("/api/financials/quota", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const payload = (await res.json()) as Partial<DownloadQuotaState> | null;
+      if (
+        payload &&
+        typeof payload.limit === "number" &&
+        Number.isFinite(payload.limit) &&
+        payload.limit > 0 &&
+        typeof payload.remaining === "number" &&
+        Number.isFinite(payload.remaining)
+      ) {
+        const clampedRemaining = Math.max(
+          0,
+          Math.min(payload.limit, payload.remaining)
+        );
+        setDownloadQuota({
+          limit: payload.limit,
+          used:
+            typeof payload.used === "number" && Number.isFinite(payload.used)
+              ? Math.max(0, Math.min(payload.limit, payload.used))
+              : Math.max(0, payload.limit - clampedRemaining),
+          remaining: clampedRemaining,
+          resetAt: typeof payload.resetAt === "string" ? payload.resetAt : "",
+        });
+        setQuotaStatus("ready");
+      } else {
+        setQuotaStatus((prev) => (prev === "ready" ? "ready" : "error"));
+      }
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      setQuotaStatus((prev) => (prev === "ready" ? "ready" : "error"));
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshQuota(controller.signal);
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        pendingMobileSyncRef.current
+      ) {
+        pendingMobileSyncRef.current = false;
+        void refreshQuota();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      controller.abort();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [refreshQuota]);
 
   useEffect(() => {
     if (initialData) {
@@ -571,10 +627,29 @@ export default function ScreenerClient({
     }, 6000);
   };
 
+  const isQuotaExhausted =
+    downloadQuota !== null &&
+    downloadQuota.limit > 0 &&
+    downloadQuota.remaining === 0;
+
   const syncQuotaFromHeaders = (headers: Headers): DownloadQuotaState | null => {
-    const limitHeader = Number(headers.get("X-RateLimit-Limit"));
-    const remainingHeader = Number(headers.get("X-RateLimit-Remaining"));
-    if (!Number.isFinite(limitHeader) || !Number.isFinite(remainingHeader)) {
+    const rawLimit = headers.get("X-RateLimit-Limit");
+    const rawRemaining = headers.get("X-RateLimit-Remaining");
+    if (
+      rawLimit === null ||
+      rawLimit.trim() === "" ||
+      rawRemaining === null ||
+      rawRemaining.trim() === ""
+    ) {
+      return null;
+    }
+    const limitHeader = Number(rawLimit);
+    const remainingHeader = Number(rawRemaining);
+    if (
+      !Number.isFinite(limitHeader) ||
+      limitHeader <= 0 ||
+      !Number.isFinite(remainingHeader)
+    ) {
       return null;
     }
     const clampedRemaining = Math.max(0, Math.min(limitHeader, remainingHeader));
@@ -585,6 +660,7 @@ export default function ScreenerClient({
       resetAt: downloadQuota?.resetAt ?? "",
     };
     setDownloadQuota(nextState);
+    setQuotaStatus("ready");
     return nextState;
   };
 
@@ -628,11 +704,43 @@ export default function ScreenerClient({
     if (downloadingTickers.has(item.ticker)) {
       return;
     }
-    if (downloadQuota && downloadQuota.remaining <= 0) {
+    if (isQuotaExhausted) {
       showToast(
         "error",
         "오늘 다운로드 한도(30회)를 모두 사용했습니다. 내일(KST 00:00) 초기화됩니다."
       );
+      return;
+    }
+
+    const params = new URLSearchParams({
+      corpCode: item.corpCode,
+      ticker: item.ticker,
+      company: item.company,
+    });
+    const downloadUrl = `/api/financials/excel?${params.toString()}`;
+    const { isMobile, isInApp } = detectMobileDownloadEnv();
+
+    if (isMobile) {
+      setReportMenu((prev) => (prev?.ticker === item.ticker ? null : prev));
+      pendingMobileSyncRef.current = true;
+      showToast(
+        "success",
+        isInApp
+          ? "엑셀 파일을 생성해 다운로드를 시작합니다. (약 3~8초 소요) 다운로드가 안 되면 '외부 브라우저로 열기'를 이용해 주세요."
+          : "엑셀 파일을 생성해 다운로드를 시작합니다. (약 3~8초 소요)"
+      );
+      window.location.assign(downloadUrl);
+
+      for (const timerId of quotaRefreshTimersRef.current) {
+        clearTimeout(timerId);
+      }
+      quotaRefreshTimersRef.current = [
+        setTimeout(() => void refreshQuota(), 5000),
+        setTimeout(() => {
+          pendingMobileSyncRef.current = false;
+          void refreshQuota();
+        }, 10000),
+      ];
       return;
     }
 
@@ -643,12 +751,7 @@ export default function ScreenerClient({
     });
 
     try {
-      const params = new URLSearchParams({
-        corpCode: item.corpCode,
-        ticker: item.ticker,
-        company: item.company,
-      });
-      const res = await fetch(`/api/financials/excel?${params.toString()}`, {
+      const res = await fetch(downloadUrl, {
         method: "GET",
         cache: "no-store",
         credentials: "same-origin",
@@ -666,19 +769,29 @@ export default function ScreenerClient({
             resetAt?: string;
           };
           if (payload?.error) errorMsg = payload.error;
+          const resolvedLimit =
+            typeof payload?.limit === "number" && payload.limit > 0
+              ? payload.limit
+              : downloadQuota && downloadQuota.limit > 0
+              ? downloadQuota.limit
+              : 30;
           setDownloadQuota((prev) => ({
-            limit: payload?.limit ?? prev?.limit ?? 30,
-            used: payload?.limit ?? prev?.limit ?? 30,
+            limit: resolvedLimit,
+            used: resolvedLimit,
             remaining: 0,
             resetAt: payload?.resetAt ?? prev?.resetAt ?? "",
           }));
+          setQuotaStatus("ready");
         } catch {
+          const fallbackLimit =
+            downloadQuota && downloadQuota.limit > 0 ? downloadQuota.limit : 30;
           setDownloadQuota((prev) => ({
-            limit: prev?.limit ?? 30,
-            used: prev?.limit ?? 30,
+            limit: fallbackLimit,
+            used: fallbackLimit,
             remaining: 0,
             resetAt: prev?.resetAt ?? "",
           }));
+          setQuotaStatus("ready");
         }
         showToast("error", errorMsg);
         return;
@@ -708,7 +821,7 @@ export default function ScreenerClient({
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
       setReportMenu((prev) => (prev?.ticker === item.ticker ? null : prev));
 
@@ -1792,12 +1905,12 @@ export default function ScreenerClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {downloadQuota !== null && (
+            {downloadQuota !== null ? (
               <span
                 data-testid="excel-quota-badge"
                 title="10개년 재무제표 엑셀 일일 다운로드 잔여 횟수 (매일 00:00 KST 초기화)"
                 className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums whitespace-nowrap ${
-                  downloadQuota.remaining <= 0
+                  isQuotaExhausted
                     ? "border-red-200 bg-red-50 text-red-700"
                     : downloadQuota.remaining <= 5
                     ? "border-amber-200 bg-amber-50 text-amber-700"
@@ -1806,14 +1919,14 @@ export default function ScreenerClient({
               >
                 <FileSpreadsheet
                   className={`h-3.5 w-3.5 ${
-                    downloadQuota.remaining <= 0
+                    isQuotaExhausted
                       ? "text-red-600"
                       : downloadQuota.remaining <= 5
                       ? "text-amber-600"
                       : "text-[#16a34a]"
                   }`}
                 />
-                {downloadQuota.remaining <= 0 ? (
+                {isQuotaExhausted ? (
                   <span>
                     오늘 다운로드 한도 소진 (0/{downloadQuota.limit}회)
                   </span>
@@ -1826,6 +1939,25 @@ export default function ScreenerClient({
                     회
                   </span>
                 )}
+              </span>
+            ) : quotaStatus === "error" ? (
+              <button
+                type="button"
+                data-testid="excel-quota-badge"
+                onClick={() => void refreshQuota()}
+                title="다운로드 한도 정보를 다시 불러옵니다."
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 whitespace-nowrap transition-colors hover:border-[#1d68b8]/40 hover:bg-[#f1f6fc] hover:text-[#1d68b8]"
+              >
+                <RotateCcw className="h-3 w-3 text-[#1d68b8]" />
+                <span>한도 재확인</span>
+              </button>
+            ) : (
+              <span
+                data-testid="excel-quota-badge"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-400 whitespace-nowrap"
+              >
+                <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
+                <span>한도 확인 중...</span>
               </span>
             )}
 
@@ -2676,8 +2808,7 @@ export default function ScreenerClient({
           </div>
           {(() => {
             const isDownloading = downloadingTickers.has(reportMenu.ticker);
-            const isExhausted =
-              downloadQuota !== null && downloadQuota.remaining <= 0;
+            const isExhausted = isQuotaExhausted;
             const hasCorpCode = /^\d{8}$/.test(reportMenu.corpCode);
             const isDisabled = isDownloading || isExhausted || !hasCorpCode;
             return (
@@ -2728,10 +2859,10 @@ export default function ScreenerClient({
                     </div>
                   </div>
                 </div>
-                {downloadQuota !== null && (
+                {downloadQuota !== null && downloadQuota.limit > 0 && (
                   <span
                     className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                      downloadQuota.remaining <= 0
+                      isExhausted
                         ? "bg-red-100 text-red-700"
                         : downloadQuota.remaining <= 5
                         ? "bg-amber-100 text-amber-700"

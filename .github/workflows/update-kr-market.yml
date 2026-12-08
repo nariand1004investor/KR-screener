@@ -2,8 +2,9 @@ name: Refresh KR Market Data
 
 on:
   schedule:
-    # Run Mon-Fri at 16:30 KST (07:30 UTC) after KRX market close.
-    - cron: '30 7 * * 1-5'
+    # Run Mon-Fri at 16:43 KST (07:43 UTC) and backup at 18:17 KST (09:17 UTC)
+    - cron: '43 7 * * 1-5'
+    - cron: '17 9 * * 1-5'
   workflow_dispatch:
 
 permissions:

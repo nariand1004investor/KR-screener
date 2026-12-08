@@ -7,8 +7,9 @@ import type {
 const OPENDART_SINGLE_ACNT_ALL_URL =
   "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json";
 const REPORT_CODE_ANNUAL = "11011";
-const REQUEST_TIMEOUT_MS = 10000;
-const RETRY_DELAYS_MS = [300, 800];
+const REQUEST_TIMEOUT_MS = 15000;
+const RETRY_DELAYS_MS = [400, 1000];
+const TRANSIENT_DART_STATUSES = new Set(["800", "900"]);
 
 export class DartApiError extends Error {
   readonly code: string;
@@ -106,6 +107,23 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isRetryableNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return true;
+  }
+  if (error.name === "AbortError" || error.name === "TimeoutError") {
+    return true;
+  }
+  const code =
+    typeof (error as { cause?: { code?: unknown } })?.cause?.code === "string"
+      ? String((error as { cause?: { code?: string } }).cause?.code)
+      : "";
+  const msg = `${error.name} ${error.message} ${code}`;
+  return /AbortError|TimeoutError|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|UND_ERR_|fetch failed|network|socket/i.test(
+    msg
+  );
+}
+
 export function getApiKey(): string {
   const apiKey = process.env.DART_API_KEY?.trim();
   if (!apiKey) {
@@ -143,7 +161,7 @@ export async function fetchSingleAccountAll(params: {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
-      if (response.status >= 500) {
+      if (response.status >= 500 || response.status === 429) {
         const httpError = new Error(
           `OpenDART HTTP ${response.status} ${response.statusText}`
         );
@@ -153,7 +171,7 @@ export async function fetchSingleAccountAll(params: {
           continue;
         }
         throw new DartApiError(
-          "HTTP_5XX",
+          `HTTP_${response.status}`,
           502,
           "OpenDART 서버가 일시적으로 응답하지 않습니다. 잠시 후 다시 시도해 주세요.",
           httpError.message
@@ -197,6 +215,16 @@ export async function fetchSingleAccountAll(params: {
         return { status: "013", list: [] };
       }
 
+      if (TRANSIENT_DART_STATUSES.has(status)) {
+        const transientErr = mapDartStatusToError(status, data?.message);
+        lastTransientError = transientErr;
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw transientErr;
+      }
+
       if (status !== "000") {
         throw mapDartStatusToError(status, data?.message);
       }
@@ -211,10 +239,11 @@ export async function fetchSingleAccountAll(params: {
       }
 
       lastTransientError = error;
-      if (attempt < RETRY_DELAYS_MS.length) {
+      if (attempt < RETRY_DELAYS_MS.length && isRetryableNetworkError(error)) {
         await sleep(RETRY_DELAYS_MS[attempt]);
         continue;
       }
+      break;
     }
   }
 

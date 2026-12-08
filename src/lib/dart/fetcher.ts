@@ -11,6 +11,32 @@ import type {
 } from "./types";
 
 const MIN_DART_XBRL_YEAR = 2015;
+const MAX_CONCURRENT_DART_REQUESTS = 3;
+
+async function runWithConcurrencyLimit<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      results[idx] = await worker(items[idx]);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
 
 function hasAnyValidStatementData(report: FetchedReport): boolean {
   const slices = extractYearSlicesFromReport(report);
@@ -122,8 +148,10 @@ export async function fetchTenYearFinancials(
   );
 
   const fetchedReportYears = new Set<number>([latestYear, ...anchorYears]);
-  const anchorReports = await Promise.all(
-    anchorYears.map((y) => fetchReportForYear(corpCode, y, fsMode))
+  const anchorReports = await runWithConcurrencyLimit(
+    anchorYears,
+    MAX_CONCURRENT_DART_REQUESTS,
+    (y) => fetchReportForYear(corpCode, y, fsMode)
   );
 
   const reports: FetchedReport[] = [latestReport];
@@ -168,8 +196,10 @@ export async function fetchTenYearFinancials(
   }
 
   if (gapYears.length > 0) {
-    const gapReports = await Promise.all(
-      gapYears.map((y) => fetchReportForYear(corpCode, y, fsMode))
+    const gapReports = await runWithConcurrencyLimit(
+      gapYears,
+      MAX_CONCURRENT_DART_REQUESTS,
+      (y) => fetchReportForYear(corpCode, y, fsMode)
     );
     for (const rep of gapReports) {
       if (rep) {

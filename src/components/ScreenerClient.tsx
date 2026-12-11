@@ -36,12 +36,9 @@ import ColumnFilterPopover, {
 import CompanyHoverCell from "@/components/CompanyHoverCell";
 import DividendHoverCell from "@/components/DividendHoverCell";
 import MetricHoverCell, { type MetricKey } from "@/components/MetricHoverCell";
+import PriceHistoryCard from "@/components/PriceHistoryCard";
 import TickerNotePopover from "@/components/TickerNotePopover";
-import {
-  formatMarketCap,
-  formatPrice,
-  formatUpdatedAt,
-} from "@/lib/format";
+import { formatUpdatedAt } from "@/lib/format";
 import {
   deleteTickerNote,
   downloadNotesBackup,
@@ -2459,12 +2456,16 @@ export default function ScreenerClient({
                         </div>
                       </td>
                       <td className="px-1.5 py-1.5 text-right tabular-nums whitespace-nowrap">
-                        <div className="font-medium leading-tight text-slate-800">
-                          {formatMarketCap(stock.marketCap)}
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-tight text-slate-400">
-                          {formatPrice(stock.price)}
-                        </div>
+                        <PriceHistoryCard
+                          ticker={stock.ticker}
+                          company={stock.company}
+                          marketCap={stock.marketCap}
+                          price={stock.price}
+                          isOpen={activeHoverKey === `${stock.ticker}:price`}
+                          onOpenChange={(open) =>
+                            handleHoverOpenChange(`${stock.ticker}:price`, open)
+                          }
+                        />
                       </td>
                       <td
                         className={`px-1.5 py-2 text-right tabular-nums whitespace-nowrap ${

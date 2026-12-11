@@ -60,3 +60,23 @@ export interface CompanyDescriptionsData {
   totalCount: number;
   descriptions: Record<string, string>;
 }
+
+export interface PriceHistoryPoint {
+  date: string; // "YYYY-MM"
+  close: number;
+}
+
+export interface PriceHistoryData {
+  ticker: string;
+  points: PriceHistoryPoint[];
+  startDate: string;
+  endDate: string;
+  startPrice: number;
+  endPrice: number;
+  highPrice: number;
+  highDate: string;
+  lowPrice: number;
+  lowDate: string;
+  changePct: number;
+  cagrPct: number | null;
+}

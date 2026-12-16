@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
@@ -54,6 +55,7 @@ import {
   type NotesMap,
   type NoteStatus,
 } from "@/lib/notes";
+import type { AdminSummaryResponse } from "@/types/analytics";
 import type {
   CompanyDescriptionsData,
   ScreenerData,
@@ -389,6 +391,9 @@ export default function ScreenerClient({
   const [downloadQuota, setDownloadQuota] =
     useState<DownloadQuotaState | null>(null);
   const [quotaStatus, setQuotaStatus] = useState<QuotaStatus>("loading");
+  const [adminSummary, setAdminSummary] = useState<AdminSummaryResponse | null>(
+    null
+  );
   const [downloadingTickers, setDownloadingTickers] = useState<Set<string>>(
     () => new Set()
   );
@@ -433,6 +438,7 @@ export default function ScreenerClient({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quotaRefreshTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const pendingMobileSyncRef = useRef<boolean>(false);
+  const visitRecordedRef = useRef<boolean>(false);
   const colWidthsRef = useRef<Record<ColumnKey, number>>(colWidths);
   const suppressSortUntilRef = useRef<number>(0);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -541,6 +547,28 @@ export default function ScreenerClient({
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    if (!visitRecordedRef.current) {
+      visitRecordedRef.current = true;
+      void fetch("/api/analytics/visit", {
+        method: "POST",
+        credentials: "same-origin",
+      }).catch(() => {});
+    }
+
+    fetch("/api/admin/summary", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const summaryPayload = (await res.json()) as AdminSummaryResponse;
+        if (summaryPayload && typeof summaryPayload.authenticated === "boolean") {
+          setAdminSummary(summaryPayload);
+        }
+      })
+      .catch(() => {});
 
     return () => {
       controller.abort();
@@ -1902,6 +1930,41 @@ export default function ScreenerClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {adminSummary?.authenticated === true && (
+              <Link
+                href="/admin"
+                data-testid="admin-secret-badge"
+                title="운영 통계 대시보드(/admin)로 이동"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#1d68b8]/25 bg-[#f1f6fc] px-2.5 py-1 text-[11px] font-medium text-[#1d68b8] tabular-nums whitespace-nowrap transition-colors hover:border-[#1d68b8]/50 hover:bg-[#e8f1fb]"
+              >
+                <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+                {adminSummary.configured ? (
+                  <span>
+                    오늘 UV{" "}
+                    <strong>
+                      {(adminSummary.today?.uniqueVisitors ?? 0).toLocaleString()}
+                    </strong>{" "}
+                    · DL{" "}
+                    <strong>
+                      {(adminSummary.today?.downloads ?? 0).toLocaleString()}
+                    </strong>{" "}
+                    | 누적{" "}
+                    <strong>
+                      {(
+                        adminSummary.totals?.uniqueVisitors ?? 0
+                      ).toLocaleString()}
+                    </strong>{" "}
+                    ·{" "}
+                    <strong>
+                      {(adminSummary.totals?.downloads ?? 0).toLocaleString()}
+                    </strong>
+                  </span>
+                ) : (
+                  <span>운영 통계 (DB 설정 필요)</span>
+                )}
+              </Link>
+            )}
+
             {downloadQuota !== null ? (
               <span
                 data-testid="excel-quota-badge"

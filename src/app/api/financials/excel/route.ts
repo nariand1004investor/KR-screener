@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { recordDownloadSafely } from "@/lib/analytics";
 import { getCachedFinancials } from "@/lib/dart/cached-financials";
 import { DartApiError, getApiKey } from "@/lib/dart/client";
 import type { ExcelUnit, FsMode, YearOrder } from "@/lib/dart/types";
@@ -118,6 +119,11 @@ export async function GET(request: NextRequest) {
     });
 
     const consumedQuota = await consumeDownloadQuota(request);
+    await recordDownloadSafely(request, {
+      ticker: result.corp.stock_code || ticker || corpCode,
+      corpCode,
+      companyName: result.corp.corp_name || company || ticker || corpCode,
+    });
     const koreanFilename = buildExcelFilename(result);
     const encodedFilename = encodeURIComponent(koreanFilename);
     const asciiFallbackFilename = buildAsciiFallbackFilename(ticker, corpCode);

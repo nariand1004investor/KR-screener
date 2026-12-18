@@ -51,3 +51,24 @@ export function isSupabaseTableMissingError(error: unknown): boolean {
     msg.includes("schema cache")
   );
 }
+
+export function isSupabaseRpcMissingError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const errObj = error as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof errObj.code === "string" ? errObj.code : "";
+  if (code === "PGRST202" || code === "42883") {
+    return true;
+  }
+
+  const msg = `${typeof errObj.message === "string" ? errObj.message : ""} ${
+    typeof errObj.details === "string" ? errObj.details : ""
+  }`.toLowerCase();
+
+  return (
+    msg.includes("could not find the function") ||
+    msg.includes("schema cache") ||
+    msg.includes("does not exist")
+  );
+}

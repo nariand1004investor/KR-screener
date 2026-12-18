@@ -5,76 +5,50 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BarChart3,
+  Building2,
   Download,
   Eye,
+  ListOrdered,
   Loader2,
   Lock,
   LogOut,
   RefreshCw,
   Users,
 } from "lucide-react";
+import AdminDownloadLogsTab from "@/components/AdminDownloadLogsTab";
+import AdminStockDetailDrawer from "@/components/AdminStockDetailDrawer";
+import AdminStocksTab from "@/components/AdminStocksTab";
+import {
+  DEVICE_LABELS,
+  RANGE_OPTIONS,
+  formatConversionRate,
+  formatCount,
+  formatKstDateTime,
+} from "@/lib/admin-format";
 import type {
   AdminStatsResponse,
+  AdminTabKey,
   DailyStatPoint,
-  DeviceType,
   StatsRangeKey,
 } from "@/types/analytics";
 
 interface AdminDashboardClientProps {
   initialAuthenticated: boolean;
   isSecretConfigured: boolean;
+  initialTab?: AdminTabKey;
 }
 
-const RANGE_OPTIONS: { key: StatsRangeKey; label: string }[] = [
-  { key: "7", label: "7일" },
-  { key: "30", label: "30일" },
-  { key: "90", label: "90일" },
-  { key: "all", label: "전체" },
+const TAB_OPTIONS: {
+  key: AdminTabKey;
+  label: string;
+  icon: typeof BarChart3;
+}[] = [
+  { key: "overview", label: "전체 요약", icon: BarChart3 },
+  { key: "stocks", label: "종목별 통계", icon: Building2 },
+  { key: "logs", label: "다운로드 로그", icon: ListOrdered },
 ];
-
-const DEVICE_LABELS: Record<
-  DeviceType,
-  { label: string; className: string }
-> = {
-  desktop: {
-    label: "PC",
-    className: "bg-slate-100 text-slate-700",
-  },
-  mobile: {
-    label: "모바일",
-    className: "bg-blue-50 text-[#1d68b8]",
-  },
-  inapp: {
-    label: "인앱",
-    className: "bg-amber-50 text-amber-700",
-  },
-};
-
-const INT_FMT = new Intl.NumberFormat("en-US");
-
-function formatCount(value: number | null | undefined): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "0";
-  return INT_FMT.format(Math.max(0, Math.round(value)));
-}
-
-function formatConversionRate(downloads: number, uniqueVisitors: number): string {
-  if (!Number.isFinite(uniqueVisitors) || uniqueVisitors <= 0) return "-";
-  return `${((downloads / uniqueVisitors) * 100).toFixed(1)}%`;
-}
-
-function formatKstDateTime(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  const kst = new Date(ms + 9 * 60 * 60 * 1000);
-  const pad2 = (n: number) => String(n).padStart(2, "0");
-  const yyyy = kst.getUTCFullYear();
-  const mm = pad2(kst.getUTCMonth() + 1);
-  const dd = pad2(kst.getUTCDate());
-  const hh = pad2(kst.getUTCHours());
-  const min = pad2(kst.getUTCMinutes());
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
-}
 
 function selectDailyTickIndices(daily: DailyStatPoint[]): number[] {
   const len = daily.length;
@@ -323,52 +297,109 @@ function DailyTrendSvgChart({ daily }: { daily: DailyStatPoint[] }) {
 export default function AdminDashboardClient({
   initialAuthenticated,
   isSecretConfigured,
+  initialTab = "overview",
 }: AdminDashboardClientProps) {
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
   const [password, setPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(initialTab);
   const [days, setDays] = useState<StatsRangeKey>("30");
+  const [refreshNonce, setRefreshNonce] = useState<number>(0);
+
   const [stats, setStats] = useState<AdminStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(initialAuthenticated);
   const [statsError, setStatsError] = useState<string | null>(null);
 
-  const fetchStats = useCallback(async (targetDays: StatsRangeKey) => {
-    setStatsLoading(true);
-    setStatsError(null);
-    try {
-      const res = await fetch(
-        `/api/admin/stats?days=${encodeURIComponent(targetDays)}`,
-        {
-          cache: "no-store",
-          credentials: "same-origin",
-        }
-      );
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
+  const [logsTickerFilter, setLogsTickerFilter] = useState<string | null>(null);
 
-      if (res.status === 401) {
-        setAuthenticated(false);
-        setStats(null);
-        return;
+  const switchTab = useCallback((nextTab: AdminTabKey) => {
+    setActiveTab(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (nextTab === "overview") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", nextTab);
       }
-
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      const payload = (await res.json()) as AdminStatsResponse;
-      setStats(payload);
-    } catch {
-      setStatsError("운영 통계를 불러오는 중 오류가 발생했습니다.");
-    } finally {
-      setStatsLoading(false);
+      window.history.replaceState(null, "", url.pathname + url.search);
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "stocks" || tabParam === "logs") {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab("overview");
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    setAuthenticated(false);
+    setStats(null);
+    setSelectedTicker(null);
+  }, []);
+
+  const fetchStats = useCallback(
+    async (targetDays: StatsRangeKey) => {
+      setStatsLoading(true);
+      setStatsError(null);
+      try {
+        const res = await fetch(
+          `/api/admin/stats?days=${encodeURIComponent(targetDays)}`,
+          {
+            cache: "no-store",
+            credentials: "same-origin",
+          }
+        );
+
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const payload = (await res.json()) as AdminStatsResponse;
+        setStats(payload);
+      } catch {
+        setStatsError("운영 통계를 불러오는 중 오류가 발생했습니다.");
+      } finally {
+        setStatsLoading(false);
+      }
+    },
+    [handleUnauthorized]
+  );
 
   useEffect(() => {
     if (!authenticated) return;
     void fetchStats(days);
   }, [authenticated, days, fetchStats]);
+
+  const handleRefreshAll = () => {
+    if (!authenticated) return;
+    void fetchStats(days);
+    setRefreshNonce((n) => n + 1);
+  };
+
+  const handleViewLogsForTicker = useCallback(
+    (ticker: string) => {
+      setSelectedTicker(null);
+      setLogsTickerFilter(ticker);
+      switchTab("logs");
+    },
+    [switchTab]
+  );
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -419,6 +450,7 @@ export default function AdminDashboardClient({
     }
     setAuthenticated(false);
     setStats(null);
+    setSelectedTicker(null);
     setPassword("");
     setAuthError(null);
   };
@@ -511,8 +543,8 @@ export default function AdminDashboardClient({
 
   const dailyAscending = stats?.daily ?? [];
   const dailyDescending = [...dailyAscending].reverse();
-  const topStocks = stats?.topStocks ?? [];
-  const recentDownloads = stats?.recentDownloads ?? [];
+  const topStocks10 = (stats?.topStocks ?? []).slice(0, 10);
+  const recentDownloads10 = (stats?.recentDownloads ?? []).slice(0, 10);
 
   return (
     <div className="min-h-screen bg-slate-50/70 text-slate-900">
@@ -560,7 +592,7 @@ export default function AdminDashboardClient({
 
             <button
               type="button"
-              onClick={() => void fetchStats(days)}
+              onClick={handleRefreshAll}
               disabled={statsLoading}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-[#1d68b8]/40 hover:bg-[#f1f6fc] hover:text-[#1d68b8] disabled:opacity-60"
             >
@@ -588,15 +620,39 @@ export default function AdminDashboardClient({
             </button>
           </div>
         </div>
+
+        <div className="mx-auto max-w-[1280px] border-t border-slate-100 px-4 sm:px-6">
+          <nav
+            role="tablist"
+            aria-label="관리자 통계 탭"
+            className="-mb-px flex gap-1 overflow-x-auto"
+          >
+            {TAB_OPTIONS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => switchTab(tab.key)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? "border-[#1d68b8] text-[#1d68b8]"
+                      : "border-transparent text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </header>
 
       <main className="mx-auto max-w-[1280px] space-y-5 px-4 py-5 sm:px-6">
-        {statsError && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
-            {statsError}
-          </div>
-        )}
-
         {stats && (!stats.configured || stats.setupRequired) && (
           <div
             data-testid="admin-setup-banner"
@@ -615,274 +671,355 @@ export default function AdminDashboardClient({
           </div>
         )}
 
-        <section
-          aria-label="핵심 지표"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>오늘 방문자 (KST)</span>
-              <Users className="h-4 w-4 text-[#1d68b8]" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCount(todayUv)}
-              <span className="ml-1 text-sm font-medium text-slate-500">
-                명
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              오늘 페이지뷰(PV) {formatCount(todayPv)}회
-            </div>
-          </div>
+        {activeTab === "overview" && (
+          <>
+            {statsError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                {statsError}
+              </div>
+            )}
 
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>누계 방문자</span>
-              <Eye className="h-4 w-4 text-sky-500" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCount(totalUv)}
-              <span className="ml-1 text-sm font-medium text-slate-500">
-                명
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              누계 페이지뷰(PV) {formatCount(totalPv)}회
-            </div>
-          </div>
+            <section
+              aria-label="핵심 지표"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+            >
+              <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>오늘 방문자 (KST)</span>
+                  <Users className="h-4 w-4 text-[#1d68b8]" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatCount(todayUv)}
+                  <span className="ml-1 text-sm font-medium text-slate-500">
+                    명
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                  오늘 페이지뷰(PV) {formatCount(todayPv)}회
+                </div>
+              </div>
 
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>오늘 엑셀 다운로드</span>
-              <Download className="h-4 w-4 text-emerald-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCount(todayDl)}
-              <span className="ml-1 text-sm font-medium text-slate-500">
-                건
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              전환율(DL/UV) {formatConversionRate(todayDl, todayUv)}
-            </div>
-          </div>
+              <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>누계 방문자</span>
+                  <Eye className="h-4 w-4 text-sky-500" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatCount(totalUv)}
+                  <span className="ml-1 text-sm font-medium text-slate-500">
+                    명
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                  누계 페이지뷰(PV) {formatCount(totalPv)}회
+                </div>
+              </div>
 
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>누계 엑셀 다운로드</span>
-              <BarChart3 className="h-4 w-4 text-emerald-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCount(totalDl)}
-              <span className="ml-1 text-sm font-medium text-slate-500">
-                건
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {trackingSince
-                ? `최초 집계일 ${trackingSince}`
-                : "최초 집계 대기 중"}
-            </div>
-          </div>
-        </section>
+              <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>오늘 엑셀 다운로드</span>
+                  <Download className="h-4 w-4 text-emerald-600" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatCount(todayDl)}
+                  <span className="ml-1 text-sm font-medium text-slate-500">
+                    건
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                  전환율(DL/UV) {formatConversionRate(todayDl, todayUv)}
+                </div>
+              </div>
 
-        <section className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                일별 방문 · 다운로드 추이
-              </h2>
-              <p className="text-xs text-slate-500">
-                KST 기준 선택 기간 시계열 (마우스를 올리면 상세 수치가 표시됩니다)
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#1d68b8]" />
-                순방문자(UV)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-sky-500" />
-                페이지뷰(PV)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
-                엑셀 다운로드
-              </span>
-            </div>
-          </div>
+              <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>누계 엑셀 다운로드</span>
+                  <BarChart3 className="h-4 w-4 text-emerald-600" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {formatCount(totalDl)}
+                  <span className="ml-1 text-sm font-medium text-slate-500">
+                    건
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                  {trackingSince
+                    ? `최초 집계일 ${trackingSince}`
+                    : "최초 집계 대기 중"}
+                </div>
+              </div>
+            </section>
 
-          {statsLoading && !stats ? (
-            <div className="flex h-[240px] items-center justify-center text-xs text-slate-400">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#1d68b8]" />
-              추이 데이터를 불러오는 중...
-            </div>
-          ) : (
-            <DailyTrendSvgChart daily={dailyAscending} />
-          )}
-        </section>
+            <section className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    일별 방문 · 다운로드 추이
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    KST 기준 선택 기간 시계열 (마우스를 올리면 상세 수치가
+                    표시됩니다)
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#1d68b8]" />
+                    순방문자(UV)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-sky-500" />
+                    페이지뷰(PV)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
+                    엑셀 다운로드
+                  </span>
+                </div>
+              </div>
 
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-4 py-3">
-              <h2 className="text-sm font-bold text-slate-900">일별 통계</h2>
-            </div>
-            <div className="max-h-[420px] overflow-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold">날짜</th>
-                    <th className="px-3 py-2 text-right font-semibold">UV</th>
-                    <th className="px-3 py-2 text-right font-semibold">PV</th>
-                    <th className="px-3 py-2 text-right font-semibold">DL</th>
-                    <th className="px-3 py-2 text-right font-semibold">전환율</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {dailyDescending.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="px-3 py-8 text-center text-slate-400"
-                      >
-                        집계된 일별 데이터가 없습니다.
-                      </td>
-                    </tr>
-                  ) : (
-                    dailyDescending.map((row) => (
-                      <tr key={row.date} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2 font-medium text-slate-700">
-                          {row.date}
-                        </td>
-                        <td className="px-3 py-2 text-right text-slate-800">
-                          {formatCount(row.uniqueVisitors)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-slate-600">
-                          {formatCount(row.pageViews)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-semibold text-emerald-700">
-                          {formatCount(row.downloads)}
-                        </td>
-                        <td className="px-3 py-2 text-right text-slate-500">
-                          {formatConversionRate(
-                            row.downloads,
-                            row.uniqueVisitors
-                          )}
-                        </td>
+              {statsLoading && !stats ? (
+                <div className="flex h-[240px] items-center justify-center text-xs text-slate-400">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#1d68b8]" />
+                  추이 데이터를 불러오는 중...
+                </div>
+              ) : (
+                <DailyTrendSvgChart daily={dailyAscending} />
+              )}
+            </section>
+
+            <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
+                <div className="border-b border-slate-100 px-4 py-3">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    일별 통계
+                  </h2>
+                </div>
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">날짜</th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          UV
+                        </th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          PV
+                        </th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          DL
+                        </th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          전환율
+                        </th>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-4 py-3">
-              <h2 className="text-sm font-bold text-slate-900">
-                인기 다운로드 종목 TOP 20
-              </h2>
-            </div>
-            <div className="max-h-[420px] overflow-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold">순위</th>
-                    <th className="px-3 py-2 font-semibold">코드</th>
-                    <th className="px-3 py-2 font-semibold">기업명</th>
-                    <th className="px-3 py-2 text-right font-semibold">횟수</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {topStocks.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="px-3 py-8 text-center text-slate-400"
-                      >
-                        다운로드된 종목이 아직 없습니다.
-                      </td>
-                    </tr>
-                  ) : (
-                    topStocks.map((item, idx) => (
-                      <tr key={item.ticker} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2 text-slate-400">{idx + 1}</td>
-                        <td className="px-3 py-2 font-bold text-[#1d68b8]">
-                          {item.ticker}
-                        </td>
-                        <td className="px-3 py-2 font-medium text-slate-800">
-                          {item.companyName}
-                        </td>
-                        <td className="px-3 py-2 text-right font-semibold text-slate-800">
-                          {formatCount(item.count)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-4 py-3">
-              <h2 className="text-sm font-bold text-slate-900">
-                최근 다운로드 로그 (30건)
-              </h2>
-            </div>
-            <div className="max-h-[420px] overflow-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold">시각 (KST)</th>
-                    <th className="px-3 py-2 font-semibold">종목명 (코드)</th>
-                    <th className="px-3 py-2 text-right font-semibold">기기</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {recentDownloads.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={3}
-                        className="px-3 py-8 text-center text-slate-400"
-                      >
-                        최근 다운로드 로그가 없습니다.
-                      </td>
-                    </tr>
-                  ) : (
-                    recentDownloads.map((ev) => {
-                      const badge =
-                        DEVICE_LABELS[ev.deviceType] ?? DEVICE_LABELS.desktop;
-                      return (
-                        <tr key={ev.id} className="hover:bg-slate-50/70">
-                          <td className="whitespace-nowrap px-3 py-2 text-slate-500">
-                            {formatKstDateTime(ev.createdAt)}
-                          </td>
-                          <td className="px-3 py-2 text-slate-800">
-                            <span className="font-medium">
-                              {ev.companyName}
-                            </span>{" "}
-                            <span className="text-[11px] text-[#1d68b8]">
-                              ({ev.ticker})
-                            </span>
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <span
-                              className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}
-                            >
-                              {badge.label}
-                            </span>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 tabular-nums">
+                      {dailyDescending.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="px-3 py-8 text-center text-slate-400"
+                          >
+                            집계된 일별 데이터가 없습니다.
                           </td>
                         </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
+                      ) : (
+                        dailyDescending.map((row) => (
+                          <tr key={row.date} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-2 font-medium text-slate-700">
+                              {row.date}
+                            </td>
+                            <td className="px-3 py-2 text-right text-slate-800">
+                              {formatCount(row.uniqueVisitors)}
+                            </td>
+                            <td className="px-3 py-2 text-right text-slate-600">
+                              {formatCount(row.pageViews)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold text-emerald-700">
+                              {formatCount(row.downloads)}
+                            </td>
+                            <td className="px-3 py-2 text-right text-slate-500">
+                              {formatConversionRate(
+                                row.downloads,
+                                row.uniqueVisitors
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    인기 다운로드 종목 TOP 10
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => switchTab("stocks")}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#1d68b8] hover:underline"
+                  >
+                    <span>종목별 전체 통계 보기</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">순위</th>
+                        <th className="px-3 py-2 font-semibold">코드</th>
+                        <th className="px-3 py-2 font-semibold">기업명</th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          횟수
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 tabular-nums">
+                      {topStocks10.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={4}
+                            className="px-3 py-8 text-center text-slate-400"
+                          >
+                            다운로드된 종목이 아직 없습니다.
+                          </td>
+                        </tr>
+                      ) : (
+                        topStocks10.map((item, idx) => (
+                          <tr
+                            key={item.ticker}
+                            onClick={() => setSelectedTicker(item.ticker)}
+                            className="cursor-pointer hover:bg-[#f5f9fe]"
+                          >
+                            <td className="px-3 py-2 text-slate-400">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-[#1d68b8]">
+                              {item.ticker}
+                            </td>
+                            <td className="px-3 py-2 font-medium text-slate-800">
+                              {item.companyName}
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                              {formatCount(item.count)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/90 bg-white shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    최근 다운로드 로그 (10건)
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => switchTab("logs")}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#1d68b8] hover:underline"
+                  >
+                    <span>전체 다운로드 로그 보기</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="max-h-[420px] overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">시각 (KST)</th>
+                        <th className="px-3 py-2 font-semibold">종목명 (코드)</th>
+                        <th className="px-3 py-2 text-right font-semibold">
+                          기기
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 tabular-nums">
+                      {recentDownloads10.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={3}
+                            className="px-3 py-8 text-center text-slate-400"
+                          >
+                            최근 다운로드 로그가 없습니다.
+                          </td>
+                        </tr>
+                      ) : (
+                        recentDownloads10.map((ev) => {
+                          const badge =
+                            DEVICE_LABELS[ev.deviceType] ??
+                            DEVICE_LABELS.desktop;
+                          return (
+                            <tr
+                              key={ev.id}
+                              onClick={() => setSelectedTicker(ev.ticker)}
+                              className="cursor-pointer hover:bg-[#f5f9fe]"
+                            >
+                              <td className="whitespace-nowrap px-3 py-2 text-slate-500">
+                                {formatKstDateTime(ev.createdAt)}
+                              </td>
+                              <td className="px-3 py-2 text-slate-800">
+                                <span className="font-medium">
+                                  {ev.companyName}
+                                </span>{" "}
+                                <span className="text-[11px] text-[#1d68b8]">
+                                  ({ev.ticker})
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <span
+                                  className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeTab === "stocks" && (
+          <AdminStocksTab
+            days={days}
+            refreshNonce={refreshNonce}
+            onSelectTicker={(t) => setSelectedTicker(t)}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === "logs" && (
+          <AdminDownloadLogsTab
+            days={days}
+            refreshNonce={refreshNonce}
+            tickerFilter={logsTickerFilter}
+            onClearTickerFilter={() => setLogsTickerFilter(null)}
+            onSelectTicker={(t) => setSelectedTicker(t)}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
       </main>
+
+      <AdminStockDetailDrawer
+        ticker={selectedTicker}
+        days={days}
+        refreshNonce={refreshNonce}
+        onClose={() => setSelectedTicker(null)}
+        onViewLogs={handleViewLogsForTicker}
+        onUnauthorized={handleUnauthorized}
+      />
     </div>
   );
 }

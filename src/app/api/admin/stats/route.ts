@@ -4,6 +4,9 @@ import {
   ANALYTICS_NO_STORE_HEADERS,
   getKstDateString,
   getKstDateStringOffset,
+  listIsoDatesInclusive,
+  normalizeDeviceType,
+  parseStatsRangeKey,
 } from "@/lib/analytics";
 import {
   getSupabaseAdmin,
@@ -12,9 +15,7 @@ import {
 import type {
   AdminStatsResponse,
   DailyStatPoint,
-  DeviceType,
   RecentDownloadEvent,
-  StatsRangeKey,
   TopDownloadedStock,
 } from "@/types/analytics";
 
@@ -39,35 +40,6 @@ interface DownloadEventRow {
   device_type: string | null;
 }
 
-function parseDaysParam(raw: string | null): StatsRangeKey {
-  if (raw === "7" || raw === "30" || raw === "90" || raw === "all") {
-    return raw;
-  }
-  return "30";
-}
-
-function normalizeDeviceType(raw: string | null | undefined): DeviceType {
-  if (raw === "mobile" || raw === "inapp") {
-    return raw;
-  }
-  return "desktop";
-}
-
-function listIsoDatesInclusive(startDate: string, endDate: string): string[] {
-  const startMs = Date.parse(`${startDate}T00:00:00Z`);
-  const endMs = Date.parse(`${endDate}T00:00:00Z`);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
-    return [endDate];
-  }
-
-  const dates: string[] = [];
-  const dayMs = 24 * 60 * 60 * 1000;
-  for (let ms = startMs; ms <= endMs; ms += dayMs) {
-    dates.push(new Date(ms).toISOString().slice(0, 10));
-  }
-  return dates;
-}
-
 export async function GET(request: NextRequest) {
   if (!isAdminRequest(request)) {
     return NextResponse.json(
@@ -76,7 +48,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const days = parseDaysParam(request.nextUrl.searchParams.get("days"));
+  const days = parseStatsRangeKey(request.nextUrl.searchParams.get("days"));
   const supabase = getSupabaseAdmin();
 
   if (!supabase) {

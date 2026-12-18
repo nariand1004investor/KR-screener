@@ -4,6 +4,7 @@ import {
   isAdminFromServerCookies,
   isAdminSecretConfigured,
 } from "@/lib/admin-auth";
+import type { AdminTabKey } from "@/types/analytics";
 
 export const dynamic = "force-dynamic";
 
@@ -15,16 +16,32 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function AdminPage() {
-  const [initialAuthenticated, secretConfigured] = await Promise.all([
-    isAdminFromServerCookies(),
-    Promise.resolve(isAdminSecretConfigured()),
-  ]);
+function parseTabParam(raw: string | undefined): AdminTabKey {
+  if (raw === "stocks" || raw === "logs") {
+    return raw;
+  }
+  return "overview";
+}
+
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const [initialAuthenticated, secretConfigured, resolvedSearchParams] =
+    await Promise.all([
+      isAdminFromServerCookies(),
+      Promise.resolve(isAdminSecretConfigured()),
+      searchParams,
+    ]);
+
+  const initialTab = parseTabParam(resolvedSearchParams?.tab);
 
   return (
     <AdminDashboardClient
       initialAuthenticated={initialAuthenticated}
       isSecretConfigured={secretConfigured}
+      initialTab={initialTab}
     />
   );
 }

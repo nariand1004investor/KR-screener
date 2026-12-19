@@ -149,5 +149,5 @@
   - `supabase/kr_analytics_stock_detail.sql`은 이미 운영 Supabase에 적용 완료되었으며, `kr_get_stock_download_stats` RPC 정상 응답 확인됨.
   - 라이브 사이트(`https://kr-screener-nine.vercel.app/api/admin/stocks`)에서 `rpcMode: true`, `Cache-Control: no-store`, `visitor_hash` 미노출 상태 검증 완료.
 - **인계 직후 남은 작업**:
-  - 본 인수인계 문서 커밋(`CLAUDE.md`, `docs/ARCHITECTURE.md`, `.env.example`)은 로컬 커밋까지만 완료된 상태이므로, 원격 반영이 필요할 때 `git pull --rebase && git push`를 실행한다.
+  - 본 인수인계 문서 커밋(`CLAUDE.md`, `docs/ARCHITECTURE.md`, `.env.example`)은 `acbf01a`로 `origin/main`에 푸시 완료됨 (추가 푸시 불필요).
   - 대기 중인 Supabase SQL 마이그레이션 없음.
